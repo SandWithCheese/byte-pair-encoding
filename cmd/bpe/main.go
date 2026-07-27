@@ -8,47 +8,77 @@ import (
 	"github.com/schollz/progressbar/v3"
 )
 
-func getPairs(vocab []string) map[string]int {
-	pairs := make(map[string]int)
-	for i := 0; i < len(vocab)-1; i++ {
-		pair := vocab[i] + vocab[i+1]
-		pairs[pair] += 1
+type Pair struct {
+	Left  uint32
+	Right uint32
+}
+
+type Token struct {
+	Value uint32
+	Pair  Pair
+}
+
+func getPairs(tokensIn []Token) map[Pair]int {
+	pairs := make(map[Pair]int)
+	for i := 0; i < len(tokensIn)-1; i++ {
+		pairs[Pair{tokensIn[i].Value, tokensIn[i+1].Value}] += 1
 	}
 
 	return pairs
 }
 
-func getBestPair(pairs map[string]int) string {
-	maxKey := ""
-	maxVal := 0
+func pairLess(a, b Pair) bool {
+	if a.Left != b.Left {
+		return a.Left < b.Left
+	}
+	return a.Right < b.Right
+}
 
-	for k, v := range pairs {
-		if v > maxVal {
-			maxKey = k
-			maxVal = v
+func getBestPair(pairs map[Pair]int) (Pair, int) {
+	bestPair := Pair{0, 0}
+	bestPairCount := 0
+
+	for pair, count := range pairs {
+		if count > bestPairCount ||
+			(count == bestPairCount && pairLess(pair, bestPair)) {
+			bestPair = pair
+			bestPairCount = count
 		}
 	}
 
-	return maxKey
+	return bestPair, bestPairCount
 }
 
-func mergeVocab(vocab []string, bestPair string) []string {
-	newVocab := make([]string, 0)
-	for i := 0; i < len(vocab); i++ {
-		if i == len(vocab)-1 {
-			newVocab = append(newVocab, vocab[i])
+func appendVocabAndMergeTokens(vocab *[]Token, tokensIn []Token, bestPair Pair) []Token {
+	tokenId := uint32(len(*vocab))
+	*vocab = append(*vocab, Token{tokenId, bestPair})
+
+	tokensOut := make([]Token, 0)
+	for i := 0; i < len(tokensIn); i++ {
+		if i == len(tokensIn)-1 {
+			tokensOut = append(tokensOut, tokensIn[i])
 		} else {
-			pair := vocab[i] + vocab[i+1]
-			if pair != bestPair {
-				newVocab = append(newVocab, vocab[i])
-			} else {
-				newVocab = append(newVocab, pair)
+			pair := Pair{tokensIn[i].Value, tokensIn[i+1].Value}
+			if pair.Left == bestPair.Left && pair.Right == bestPair.Right {
+				tokensOut = append(tokensOut, Token{tokenId, pair})
 				i += 1
+			} else {
+				tokensOut = append(tokensOut, tokensIn[i])
 			}
 		}
 	}
 
-	return newVocab
+	return tokensOut
+}
+
+func printTokens(tokens []Token) {
+	for _, token := range tokens {
+		if token.Value == token.Pair.Left {
+			fmt.Printf("%c", rune(token.Value))
+		} else {
+			fmt.Printf("[%d]", token.Value)
+		}
+	}
 }
 
 func main() {
@@ -63,18 +93,27 @@ func main() {
 		return
 	}
 
-	vocab := make([]string, 0)
-	for _, char := range string(content) {
-		vocab = append(vocab, string(char))
+	vocab := make([]Token, 0)
+	for i := range 256 {
+		vocab = append(vocab, Token{uint32(i), Pair{uint32(i), 0}})
 	}
 
-	// fmt.Println(vocab)
-	bar := progressbar.Default(int64(*numMergesArgs))
-	for range *numMergesArgs {
-		bar.Add(1)
-		pairs := getPairs(vocab)
-		bestPair := getBestPair(pairs)
-		vocab = mergeVocab(vocab, bestPair)
+	// Base token, Token.Value == Token.Left
+	tokens := make([]Token, 0)
+	for _, char := range content {
+		tokens = append(tokens, Token{uint32(char), Pair{uint32(char), 0}})
 	}
-	fmt.Println(vocab)
+
+	bar := progressbar.Default(int64(*numMergesArgs))
+	for i := range *numMergesArgs {
+		bar.Add(1)
+		pairs := getPairs(tokens)
+		bestPair, bestPairCount := getBestPair(pairs)
+		if bestPairCount <= 1 {
+			fmt.Printf("\nINFO: Can't be compressed further after %d merges\n", i+1)
+			break
+		}
+		tokens = appendVocabAndMergeTokens(&vocab, tokens, bestPair)
+	}
+	printTokens(tokens)
 }
