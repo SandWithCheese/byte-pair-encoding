@@ -19,9 +19,48 @@ type Token struct {
 }
 
 func getPairs(tokensIn []Token) map[Pair]int {
+	const chunkSize = 1024 * 8
+
+	if len(tokensIn) < 2 {
+		return map[Pair]int{}
+	}
+
+	type result struct {
+		pairs map[Pair]int
+	}
+
+	numChunks := (len(tokensIn) + chunkSize - 1) / chunkSize
+	results := make(chan result, numChunks)
+
+	for start := 0; start < len(tokensIn); start += chunkSize {
+		end := min(start+chunkSize, len(tokensIn))
+
+		// Include one extra token so this goroutine counts the pair
+		// crossing into the next chunk.
+		countEnd := end
+		if countEnd < len(tokensIn) {
+			countEnd++
+		}
+
+		go func(start, end int) {
+			localPairs := make(map[Pair]int)
+
+			for i := start; i < end-1; i++ {
+				pair := Pair{tokensIn[i].Value, tokensIn[i+1].Value}
+				localPairs[pair]++
+			}
+
+			results <- result{pairs: localPairs}
+		}(start, countEnd)
+	}
+
 	pairs := make(map[Pair]int)
-	for i := 0; i < len(tokensIn)-1; i++ {
-		pairs[Pair{tokensIn[i].Value, tokensIn[i+1].Value}] += 1
+
+	for range numChunks {
+		res := <-results
+		for pair, count := range res.pairs {
+			pairs[pair] += count
+		}
 	}
 
 	return pairs
@@ -53,7 +92,7 @@ func appendVocabAndMergeTokens(vocab *[]Token, tokensIn []Token, bestPair Pair) 
 	tokenId := uint32(len(*vocab))
 	*vocab = append(*vocab, Token{tokenId, bestPair})
 
-	tokensOut := make([]Token, 0)
+	tokensOut := make([]Token, 0, len(tokensIn))
 	for i := 0; i < len(tokensIn); i++ {
 		if i == len(tokensIn)-1 {
 			tokensOut = append(tokensOut, tokensIn[i])
@@ -71,15 +110,15 @@ func appendVocabAndMergeTokens(vocab *[]Token, tokensIn []Token, bestPair Pair) 
 	return tokensOut
 }
 
-func printTokens(tokens []Token) {
-	for _, token := range tokens {
-		if token.Value == token.Pair.Left {
-			fmt.Printf("%c", rune(token.Value))
-		} else {
-			fmt.Printf("[%d]", token.Value)
-		}
-	}
-}
+// func printTokens(tokens []Token) {
+// 	for _, token := range tokens {
+// 		if token.Value == token.Pair.Left {
+// 			fmt.Printf("%c", rune(token.Value))
+// 		} else {
+// 			fmt.Printf("[%d]", token.Value)
+// 		}
+// 	}
+// }
 
 func main() {
 	inputFileArgs := flag.String("input-file", "./data/preprocessed/test.txt", "input file")
@@ -104,6 +143,8 @@ func main() {
 		tokens = append(tokens, Token{uint32(char), Pair{uint32(char), 0}})
 	}
 
+	startVocabLength, startTokenLength := len(vocab), len(tokens)
+	fmt.Printf("Start Vocab Size: %d, Start Token Size: %d\n", startVocabLength, startTokenLength)
 	bar := progressbar.Default(int64(*numMergesArgs))
 	for i := range *numMergesArgs {
 		bar.Add(1)
@@ -115,5 +156,7 @@ func main() {
 		}
 		tokens = appendVocabAndMergeTokens(&vocab, tokens, bestPair)
 	}
-	printTokens(tokens)
+	endVocabLength, endTokenLength := len(vocab), len(tokens)
+	fmt.Printf("End Vocab Size: %d, End Token Size: %d\n", endVocabLength, endTokenLength)
+	fmt.Printf("Compression Rate: %.4f\n", float64(startTokenLength-endTokenLength)/float64(startTokenLength))
 }
